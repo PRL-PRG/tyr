@@ -27,7 +27,7 @@ type outcome =
   | Invalid of string              (** not a signature: syntax, unknown type, parameters
                                        other than the definition's, ... *)
   | Rejected of Report.untypeable  (** the definition does not have this type *)
-  | Timeout of float               (** checking it took longer than this *)
+  | Timeout of Timeout.limit       (** checking it took longer, or more memory, than this *)
   | Failed of string               (** the checker raised *)
 
 (* Runs [f] with the standard formatter writing nowhere. What [f] left in the
@@ -147,8 +147,8 @@ let check ?timeout ctx past ~name signature =
         Timeout.guard' timeout ~name ~unchanged:ctx' (fun () -> Driver.treat_def ctx' past)) in
     match Fun.protect run ~finally:(fun () -> Driver.on_outcome := saved) with
     | exception e -> Failed (Printexc.to_string e)
-    | _, true -> Timeout (Option.value timeout ~default:0.)
-    | ctx'', false ->
+    | _, Some limit -> Timeout limit
+    | ctx'', None ->
       match List.rev !errors, Driver.find ctx'' name with
       | (err, pos) :: _, _ -> Rejected (Report.untypeable_of_error err pos)
       | [], None -> Failed "the definition was checked, but has no type"

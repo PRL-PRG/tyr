@@ -95,6 +95,12 @@ let add_stat rep key n =
 let bump rep key = add_stat rep key 1
 
 let opt_s = function None -> Report.N | Some s -> Report.S s
+(* Which limit stopped a definition reported as a timeout: its time or its
+   memory (cf. [Timeout]). *)
+let limit_field = function
+  | None -> Report.N
+  | Some (Timeout.Time _) -> Report.S "time"
+  | Some (Timeout.Memory _) -> Report.S "memory"
 
 (* Line and column of a top-level item, from the position both parsers carry. *)
 let pos_fields pos =
@@ -553,8 +559,8 @@ let process_r_file ?timeout ?llm ?(self="") ?(mode=`Whole) rep ~role ~defined ~n
     let outcome =
       with_r_outcome_hook (fun v o -> outcomes := (v, o) :: !outcomes) (fun () ->
         match Timeout.guard' timeout ~name ~unchanged:ctx (fun () -> Driver.treat_def ctx past) with
-        | (ctx', false) -> `Done ctx'
-        | (ctx', true) -> `Timeout ctx'
+        | (ctx', None) -> `Done ctx'
+        | (ctx', Some limit) -> `Timeout (ctx', limit)
         | exception e -> warn "definition" name e ; `Skipped e)
     in
     (* The definition's own outcome: a hoisted name is never the one it
@@ -580,7 +586,7 @@ let process_r_file ?timeout ?llm ?(self="") ?(mode=`Whole) rep ~role ~defined ~n
     in
     let ctx', status, ty, err, skipped =
       match outcome with
-      | `Timeout ctx' -> ctx', "timeout", None, None, None
+      | `Timeout (ctx', _) -> ctx', "timeout", None, None, None
       | `Skipped e -> ctx, "skipped", None, None, Some (Printexc.to_string e)
       | `Done ctx' ->
         (match own_error with
@@ -719,7 +725,9 @@ let process_r_file ?timeout ?llm ?(self="") ?(mode=`Whole) rep ~role ~defined ~n
          ("error_detail", opt_s (Option.bind err (fun (u : R.untypeable) -> u.descr))) ;
          ("elapsed_sec", R.F elapsed) ; ("n_uses", R.I (StrSet.cardinal def.uses)) ;
          ("natives", R.L (List.map (fun (n : R_deps.native_call) -> n.symbol) def.natives)) ;
-         ("skipped_exn", opt_s skipped) ] @ llm_fields) ;
+         ("skipped_exn", opt_s skipped) ;
+         ("limit", limit_field (match outcome with `Timeout (_, l) -> Some l | _ -> None)) ]
+       @ llm_fields) ;
     if package then begin
       bump rep (if def.name = None then "r_n_stmts" else "r_n_defs") ;
       if def.name <> None then begin
@@ -934,9 +942,9 @@ let run_native ?filter opts rep (pkg : Pkg.t) ~files entry_points =
     let degenerate tys = TyScheme.get tys |> snd |> GTy.ub |> R.degenerate in
     (* A function that fails and is then bound at its C signature reports
        twice -- the failure, then [Fallback]. Folding the pair is what tells a
-       substituted signature from a real inference. [timed_out] is tyr's own
-       guard firing: NativeSem's internal timer is off under tyr, so its
-       [Timeout] outcome never comes. *)
+       substituted signature from a real inference. [timed_out] is the limit
+       of tyr's own guard that fired, if any: NativeSem's internal timer is off
+       under tyr, so its [Timeout] outcome never comes. *)
     let native_def ~kind ~file ~(past : PAst.top_level_unit) ~calls ~timed_out ~wall =
       let name = PAst.top_level_unit_name past in
       (* A C declaration of a glue routine (later's [src/init.c] declares
@@ -953,7 +961,7 @@ let run_native ?filter opts rep (pkg : Pkg.t) ~files entry_points =
           | (e, Rn.Internal m) -> Some (e, "internal", m, None)
           | _ -> None) outs in
       let status, hdr, ty, err, elapsed =
-        if timed_out then ("timeout", None, Option.map snd fallback, None, wall)
+        if timed_out <> None then ("timeout", None, Option.map snd fallback, None, wall)
         else match typed, fallback, failure with
           | Some (e, h, tys), _, _ -> ("typed", Some (header h), Some tys, None, e)
           | None, Some (e, tys), f ->
@@ -974,7 +982,7 @@ let run_native ?filter opts rep (pkg : Pkg.t) ~files entry_points =
            ("any_args", R.L (match printed with Some p -> R.any_args p | None -> [])) ;
            ("error_title", opt_s (Option.map fst err)) ;
            ("error_detail", opt_s (Option.bind err snd)) ;
-           ("elapsed_sec", R.F elapsed) ]) ;
+           ("elapsed_sec", R.F elapsed) ; ("limit", limit_field timed_out) ]) ;
       if kind = "function" then bump rep ("native_n_" ^ status)
       end
     in
@@ -1079,7 +1087,7 @@ let run_native ?filter opts rep (pkg : Pkg.t) ~files entry_points =
                 (idenv, env, decl, file_idenvs)
             in
             kind |> Option.iter (fun kind ->
-              native_def ~kind ~file ~past:item ~calls:[] ~timed_out:false
+              native_def ~kind ~file ~past:item ~calls:[] ~timed_out:None
                 ~wall:(Unix.gettimeofday () -. t0)) ;
             result)
             acc past)
@@ -1120,7 +1128,7 @@ let run_native ?filter opts rep (pkg : Pkg.t) ~files entry_points =
              its callers would report an unbound variable, and the branches
              calling it would be pruned from their domains. *)
           let idenv', env, decl =
-            if timed_out && opts_native.fallback_c_signature then
+            if timed_out <> None && opts_native.fallback_c_signature then
               Runner.bind_c_signature (visible d.name) (idenv', env, decl) d.past
             else (idenv', env, decl)
           in
@@ -1235,6 +1243,7 @@ let run opts root =
         ("mode", R.S (if opts.gradual then "gradual" else "strict")) ;
         ("gradual", R.B opts.gradual) ;
         ("timeout", (match opts.timeout with Some t -> R.F t | None -> R.N)) ;
+        ("memory_limit_gb", (match !Timeout.memory_limit with Some l -> R.F l | None -> R.N)) ;
         ("prelude", R.L prelude) ;
         ("typeshed", R.L (typeshed |> List.map (fun (p, _, v) ->
              match v with Some v -> p ^ " " ^ v | None -> p))) ;

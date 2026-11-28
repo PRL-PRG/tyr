@@ -56,7 +56,8 @@ let print_outcome = function
     Printf.printf "rejected: %s\n" u.title ;
     Option.iter (fun d ->
       String.split_on_char '\n' d |> List.iter (Printf.printf "    %s\n")) u.descr
-  | SC.Timeout s -> Printf.printf "timeout (%g s)\n" s
+  | SC.Timeout (Tyr.Timeout.Time s) -> Printf.printf "timeout (%g s)\n" s
+  | SC.Timeout (Tyr.Timeout.Memory l) -> Printf.printf "timeout (%g GB)\n" l
   | SC.Failed m -> Printf.printf "failed: %s\n" m
 
 (* What inference alone gives: the definition typed without a signature. *)
@@ -71,9 +72,9 @@ let infer ctx past name =
     SC.quietly (fun () ->
       Tyr.Timeout.guard' timeout ~name ~unchanged:ctx (fun () -> Driver.treat_def ctx past))) in
   match r, !error with
-  | (_, true), _ -> print_endline "inferred: timeout"
+  | (_, Some _), _ -> print_endline "inferred: timeout"
   | _, Some u -> Printf.printf "inferred: untypeable (%s)\n" u.title
-  | (ctx', false), None ->
+  | (ctx', None), None ->
     match Driver.find ctx' name with
     | Some ty -> Printf.printf "inferred: %s\n" (Tyr.Report.one_line Mlsem.Types.TyScheme.pp_short ty)
     | None -> print_endline "inferred: no type"

@@ -353,7 +353,10 @@ let answer ~check ?inference ?(previous = []) ?(any_callees = []) signature =
          else []) in
     String.concat "\n" ((("rejected: " ^ u.title) :: Option.to_list u.descr) @ note), true, None,
     same
-  | Signature_check.Timeout s -> plain (Printf.sprintf "checking took longer than %g s" s, true, None)
+  | Signature_check.Timeout (Timeout.Time s) ->
+    plain (Printf.sprintf "checking took longer than %g s" s, true, None)
+  | Signature_check.Timeout (Timeout.Memory l) ->
+    plain (Printf.sprintf "checking took more than %g GB of memory" l, true, None)
   | Signature_check.Failed m -> plain ("the checker failed: " ^ m, true, None)
 
 let shorten n s = if String.length s <= n then s else String.sub s 0 n ^ "..."

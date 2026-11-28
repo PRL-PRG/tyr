@@ -1,5 +1,5 @@
 let usage =
-  "tyr [--deps] [--gradual] [--debug] [--timeout SECONDS] [--prelude FILE] [--typeshed DIR]\n\
+  "tyr [--deps] [--gradual] [--debug] [--timeout SECONDS] [--memory-limit GB] [--prelude FILE] [--typeshed DIR]\n\
   \      [--report FILE] [--typedecl FILE] [--fallback-c-signature] [--fallback-mode MODE]\n\
   \      [--lambda-rec SECONDS] [--log-times] [--allow-charsxp]\n\
   \      [--call-graph FILE] [--filter NAMES [--with-callers]]\n\
@@ -67,6 +67,9 @@ let speclist =
      "Give the dyn type to the R names nothing binds, instead of reporting them") ;
     ("--timeout", Arg.Float (fun f -> timeout := Some f),
      "SECONDS  Give up on a function whose type-checking takes longer") ;
+    ("--memory-limit", Arg.Float (fun g -> Tyr.Timeout.set_memory_limit (Some g)),
+     "GB  Give up on a function whose type-checking grows the heap by more \
+      (reported as a timeout)") ;
     ("-I", Arg.String (fun d -> include_dirs := !include_dirs @ [d]),
      "DIR  Additional directory to search for C headers") ;
     ("--typeshed", Arg.String (fun d -> typeshed := Some d),

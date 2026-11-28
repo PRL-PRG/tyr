@@ -5,7 +5,7 @@
 
 .C(dist_): [DBL, INT | LGL] --> c_void
 
-vec_len: ([null] -> 0L<> with {  }) & ([any_sexp] -> ^INT1<> with {  }) & ([(externalptr | vec1 | (empty -> any)) | sym] -> 1L<> with {  })
+vec_len: ([null] --> 0L<> with {  }) & ([any_sexp] --> ^INT1<> with {  }) & ([(externalptr | vec1 | (empty -> any)) | sym] --> 1L<> with {  })
 
 
 ===== R code =====

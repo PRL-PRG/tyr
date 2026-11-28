@@ -1,13 +1,13 @@
 
 ===== Native code =====
 
-scale_by: ([DBL, any_sexp] -> DBL<> with {  }) & ([DBL1, any_sexp] -> DBL1<> with {  })
+scale_by: ([DBL, any_sexp] --> DBL<> with {  }) & ([DBL1, any_sexp] --> DBL1<> with {  })
 
-with_unit: ∀'a. [any_sexp, any_sexp & 'a] -> <measure> with { unit: <...> | any_sexp & 'a, any }
+with_unit: ∀'a. [any_sexp, any_sexp & 'a] --> <measure> with { unit: <...> | any_sexp & 'a, any }
 
-is_missing: [c_double] -> c_bool
+is_missing: [c_double] --> c_bool
 
-count_na: [DBL] -> INT1<> with {  }
+count_na: [DBL] --> INT1<> with {  }
 
 
 ===== R code =====
