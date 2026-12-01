@@ -1,0 +1,8 @@
+; ===== Limits on one function =====
+; The guard of [Timeout] stops a function that runs too long or makes the heap
+; larger than the memory limit, and says which limit fired.
+
+(test
+ (name timeout_test)
+ (modules timeout_test)
+ (libraries tyr unix))

@@ -1,0 +1,8 @@
+no limit: done
+time: stopped, exceeded 0.5 s
+within the memory limit: done
+over the memory limit: stopped, exceeded 0.2 GB of memory
+over the memory limit, again: stopped, exceeded 0.2 GB of memory
+time, with a memory limit: stopped, exceeded 0.5 s
+memory, with a time limit: stopped, exceeded 0.2 GB of memory
+on a heap larger than the limit: done
