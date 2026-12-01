@@ -41,11 +41,6 @@ let non_methods =
    operator, and their function is [op.cls]). *)
 let groups = [ "Ops"; "Math"; "Summary"; "Complex"; "matrixOps" ]
 
-(* Rsem's name for the generic R names [g] (cf. [MetaEnv.r_name]). *)
-let rsem_name g =
-  match g with
-  | "[" -> "[]" | "[[" -> "[[]]" | "[<-" -> "[]<-" | "[[<-" -> "[[]]<-" | g -> g
-
 (* A method of the package: its generic (with its namespace, [None] for the
    package's own or for one found on the search path), its class, whether
    NAMESPACE registers it, and the name of its function. *)
@@ -78,8 +73,8 @@ let registrations path =
       | _ -> None)
 
 (* The generics the prelude declares, [#| method ns::g] or [#| method g]: their
-   name (as Rsem names them, e.g. [[]] for R's [\[]) and their namespace.
-   Operators are written [(op)]. *)
+   name (Rsem names them as R does, e.g. [\[]) and their namespace. Operators
+   are written [(op)]. *)
 let prelude_generics files =
   let re = Str.regexp "^#|[ \t]*method[ \t]+\\(\\([A-Za-z.][A-Za-z0-9._]*\\)::\\)?\\([^ \t:]+\\)" in
   let unparen g =
@@ -123,9 +118,7 @@ let methods ~root ~prelude progs =
   let fns = List.concat_map functions progs in
   let defined = StrSet.of_list (List.map fst fns) in
   let own = fns |> List.filter snd |> List.map fst |> StrSet.of_list in
-  let r_name g = match g with
-    | "[]" -> "[" | "[[]]" -> "[[" | "[]<-" -> "[<-" | "[[]]<-" -> "[[<-" | g -> g in
-  let declared = StrMap.fold (fun g _ acc -> StrSet.add (r_name g) acc) prelude StrSet.empty in
+  let declared = StrMap.fold (fun g _ acc -> StrSet.add g acc) prelude StrSet.empty in
   let known g = StrSet.mem g own || StrSet.mem g declared in
   let skip reason r = (r, reason) in
   let registered, skipped =
@@ -135,7 +128,7 @@ let methods ~root ~prelude progs =
       else if not (known g) then Right (skip "unknown generic (another package's?)" r)
       else if fn <> g ^ "." ^ cls then Right (skip "registered under another name" r)
       else if not (StrSet.mem fn defined) then Right (skip "no such function" r)
-      else Left { generic = (None, rsem_name g) ; cls ; registered = true ; fn }) in
+      else Left { generic = (None, g) ; cls ; registered = true ; fn }) in
   let taken = StrSet.of_list (List.map (fun m -> m.fn) registered) in
   (* The longest prefix [g] of [name] that is a known generic, with a non-empty
      class after it. *)
@@ -154,7 +147,7 @@ let methods ~root ~prelude progs =
       if StrSet.mem name taken || StrSet.mem name non_methods then None
       else match split name with
         | Some (g, _) when List.mem g groups -> None
-        | Some (g, cls) -> Some { generic = (None, rsem_name g) ; cls ; registered = false ; fn = name }
+        | Some (g, cls) -> Some { generic = (None, g) ; cls ; registered = false ; fn = name }
         | None -> None) in
   let ms = registered @ unregistered in
   let generics =
