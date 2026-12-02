@@ -53,11 +53,12 @@ RUN opam update --yes && eval $(opam env) && \
     opam pin add ppxlib 0.38.0 --yes --no-action && \
     # Everything the four projects need that opam knows about, explicitly:
     # rstt-repl wants menhir, rstt zarith, r-c-typing ppx_inline_test and
-    # (through its c-parser) atdgen; rstt's tests want ppx_expect; tyr yojson
+    # (through its c-parser) atdgen; rstt's tests want ppx_expect and
+    # qcheck-core (its property-based round-trip test); tyr yojson
     # and curl (its LLM client; cf. OPAMNODEPEXTS above); CI's coverage job
     # bisect_ppx.
     opam install --yes --ignore-pin-depends \
-      ocamlfind dune cmdliner menhir zarith ppx_inline_test ppx_expect \
+      ocamlfind dune cmdliner menhir zarith ppx_inline_test ppx_expect qcheck-core \
       yojson curl atdgen atdgen-runtime bisect_ppx \
       sstt sstt-repl mlsem-types mlsem-common mlsem-system mlsem-lang mlsem
 
