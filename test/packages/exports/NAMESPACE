@@ -1,0 +1,8 @@
+# By name, quoted or not, and an S4 generic.
+export(plain, "quoted")
+exportMethods(show)
+# By pattern: a POSIX class, an escaped dot, an alternative.
+exportPattern("^[[:alpha:]]+_pub$")
+exportPattern("^x\\.")
+exportPattern("^(one|two)$")
+S3method(print, thing)

@@ -113,3 +113,35 @@ let write file ~package (targets : Fuzz.target list) =
       | Error reason ->
         Printf.fprintf oc "# skipped %s: %s\n" t.name reason ; (written, skipped + 1))
       (0, 0) targets)
+
+(* ===== A directory in r-typeshed's layout ===== *)
+
+let rec mkdir_p d =
+  if not (Sys.file_exists d) then begin
+    mkdir_p (Filename.dirname d) ;
+    try Sys.mkdir d 0o755 with Sys_error _ when Sys.file_exists d -> ()
+  end
+
+(* Writes [dir]/packages/[package]/ as r-typeshed lays a package out, so that
+   [dir] can be given to [--typeshed] (after the hand-written r-typeshed):
+   - [package.R]: the signatures, as [write] writes them;
+   - EXPORTS: [exports], one per line;
+   - METADATA: the package and its [version], as in r-typeshed, and how the
+     signatures were inferred: by which tyr ([TYR_SHA], set in the image),
+     in which [mode].
+   Returns [write]'s counts. *)
+let write_dir dir ~package ~version ~mode ~exports targets =
+  let d = List.fold_left Filename.concat dir [ "packages" ; package ] in
+  mkdir_p d ;
+  let counts = write (Filename.concat d (package ^ ".R")) ~package targets in
+  let write_lines file lines =
+    Out_channel.with_open_text (Filename.concat d file) (fun oc ->
+      List.iter (Printf.fprintf oc "%s\n") lines) in
+  write_lines "EXPORTS" exports ;
+  write_lines "METADATA"
+    ([ "Package: " ^ package ]
+     @ (match version with Some v -> [ "Version: " ^ v ] | None -> [])
+     @ [ "Generated-By: tyr --typedecl-dir" ;
+         "Tyr-SHA: " ^ Option.value (Sys.getenv_opt "TYR_SHA") ~default:"unknown" ;
+         "Mode: " ^ mode ]) ;
+  counts

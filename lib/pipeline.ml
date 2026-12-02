@@ -44,6 +44,10 @@ type options = {
   (* Where to write the types of the package's functions as [#|] signatures
      for contractr (see {!Typedecl}), if anywhere. *)
   typedecl : string option ;
+  (* Where to write the same signatures as a package of r-typeshed's layout
+     ([DIR/packages/<pkg>/], with EXPORTS and METADATA; see
+     [Typedecl.write_dir]), for [--typeshed]. *)
+  typedecl_dir : string option ;
   (* Which native functions [native.fallback_c_signature] may bind at their
      declared C signature (see [R_c_typing.Runner.fallback_mode]). *)
   fallback_mode : R_c_typing.Runner.fallback_mode ;
@@ -71,7 +75,7 @@ let default_native_options : R_c_typing.Runner.cmd_options = {
 let default_options =
   { native = default_native_options ; prelude = [] ; typeshed = [] ; typeshed_check = false ; include_dirs = [] ;
     timeout = None ; gradual = false ; deps_only = false ; report = None ; fuzz = None ;
-    typedecl = None ;
+    typedecl = None ; typedecl_dir = None ;
     fallback_mode = R_c_typing.Runner.All ; llm = None ; filter = None ; with_callers = false ;
     allow_charsxp = false }
 
@@ -1234,7 +1238,7 @@ let run opts root =
   R_c_typing.Runner.fallback_mode := opts.fallback_mode ;
   let module R = Report in
   let rep = { r = R.create opts.report ; stats = Hashtbl.create 32 ;
-              collect = opts.fuzz <> None || opts.typedecl <> None ; typed = [] } in
+              collect = opts.fuzz <> None || opts.typedecl <> None || opts.typedecl_dir <> None ; typed = [] } in
   let started = Unix.gettimeofday () in
   let body () =
     let pkg = Pkg.scan root in
@@ -1635,6 +1639,24 @@ let run opts root =
           emit rep "phase"
             [ ("name", R.S "typedecl") ; ("elapsed_sec", R.F (Unix.gettimeofday () -. t0)) ;
               ("count", R.I written) ]) ;
+        opts.typedecl_dir |> Option.iter (fun dir ->
+          let t0 = Unix.gettimeofday () in
+          let package = Fuzz.package_name root in
+          let exports, unreadable = Pkg.exports root ~defined:(StrSet.elements defined) in
+          unreadable |> List.iter (fun p ->
+            Printf.eprintf "tyr: --typedecl-dir: exportPattern(%S) cannot be read: \
+                            every top-level name is listed as exported\n%!" p) ;
+          let written, skipped =
+            Typedecl.write_dir dir ~package ~version:(Pkg.description_field root "Version")
+              ~mode:(if opts.gradual then "gradual" else "strict") ~exports
+              (List.rev rep.typed) in
+          Printf.eprintf "tyr: %d function type(s) written to %s, %d skipped; %d export(s)\n%!"
+            written (List.fold_left Filename.concat dir [ "packages" ; package ]) skipped
+            (List.length exports) ;
+          emit rep "phase"
+            [ ("name", R.S "typedecl_dir") ; ("elapsed_sec", R.F (Unix.gettimeofday () -. t0)) ;
+              ("count", R.I written) ; ("n_exports", R.I (List.length exports)) ;
+              ("unreadable_patterns", R.L unreadable) ]) ;
         opts.fuzz |> Option.iter (fun fopts ->
           Format.printf "@.@{<bold>===== Fuzzing =====@}@.@." ;
           let t0 = Unix.gettimeofday () in

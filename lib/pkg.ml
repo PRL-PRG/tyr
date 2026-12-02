@@ -127,6 +127,108 @@ let imports path =
     at "import" import @ at "importFrom" import_from
     |> List.sort (fun (a, _) (b, _) -> compare a b) |> List.concat_map snd
 
+(* ===== Exports ===== *)
+
+(* A string literal of NAMESPACE, as R reads it: quotes removed, and each
+   backslash escape undone (a doubled backslash, an escaped quote). *)
+let string_value s =
+  let s = unquote s in
+  let b = Buffer.create (String.length s) in
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      if s.[i] = '\\' && i + 1 < n then (Buffer.add_char b s.[i+1] ; go (i + 2))
+      else (Buffer.add_char b s.[i] ; go (i + 1)) in
+  go 0 ; Buffer.contents b
+
+(* [re], an extended regular expression as R reads it (TRE, its default), as
+   a [Str] one, for the subset NAMESPACE files use in [exportPattern]:
+   anchors, [.], [*], [+], [?], alternatives, groups, bracket expressions
+   with POSIX classes ([[:alpha:]]). [None] for anything else (a bound
+   [{n,m}], an escape such as [\d]...). In a bracket expression, a backslash
+   is dropped: [^[^\\.]] is meant as "not a dot" and an identifier has no
+   backslash anyway. *)
+let str_of_ere re =
+  let n = String.length re in
+  let b = Buffer.create (2 * n) in
+  let classes = [ "alpha", "a-zA-Z" ; "alnum", "a-zA-Z0-9" ; "digit", "0-9" ;
+                  "upper", "A-Z" ; "lower", "a-z" ; "space", " \t\n" ;
+                  "punct", "-!\"#$%&'()*+,./:;<=>?@[\\^_`{|}~" ] in
+  let exception Unsupported in
+  (* After [\[]: the bracket expression up to its [\]], in [Str]'s syntax
+     (the same as POSIX's, but for the classes). *)
+  let rec bracket i first =
+    if i >= n then raise Unsupported
+    else match re.[i] with
+      | ']' when not first -> Buffer.add_char b ']' ; i + 1
+      | '^' when first && i > 0 && re.[i-1] = '[' -> Buffer.add_char b '^' ; bracket (i + 1) true
+      | '[' when i + 1 < n && re.[i+1] = ':' ->
+        (match String.index_from_opt re (i + 2) ':' with
+         | Some j when j + 1 < n && re.[j+1] = ']' ->
+           (match List.assoc_opt (String.sub re (i + 2) (j - i - 2)) classes with
+            | Some r -> Buffer.add_string b r ; bracket (j + 2) false
+            | None -> raise Unsupported)
+         | _ -> raise Unsupported)
+      | '\\' -> bracket (i + 1) first
+      | c -> Buffer.add_char b c ; bracket (i + 1) false in
+  let rec go i =
+    if i < n then
+      match re.[i] with
+      | '(' | ')' | '|' as c -> Buffer.add_char b '\\' ; Buffer.add_char b c ; go (i + 1)
+      | '{' | '}' -> raise Unsupported
+      | '[' -> Buffer.add_char b '[' ; go (bracket (i + 1) true)
+      | '\\' when i + 1 < n ->
+        (match re.[i+1] with
+         | '.' | '*' | '+' | '?' | '[' | ']' | '^' | '$' | '\\' as c ->
+           Buffer.add_char b '\\' ; Buffer.add_char b c ; go (i + 2)
+         | '(' | ')' | '|' | '{' | '}' as c -> Buffer.add_char b c ; go (i + 2)
+         | _ -> raise Unsupported)
+      | c -> Buffer.add_char b c ; go (i + 1) in
+  match go 0 with
+  | () -> Some (Str.regexp (Buffer.contents b))
+  | exception (Unsupported | Failure _ | Invalid_argument _) -> None
+
+(* The names the package at [path] exports, sorted, as [getNamespaceExports]
+   would list them once installed: those of NAMESPACE's [export] and
+   [exportMethods] (S4 generics) directives, and those of [defined] (the
+   package's top-level definitions) that match one of its [exportPattern]s.
+   Left out: the objects R adds for S4 classes and method tables
+   ([.__C__km], [.__T__show:methods]), which no R code calls. Without NAMESPACE, every name of [defined]. The patterns that cannot
+   be read are returned too: every name of [defined] is then exported, which
+   may be too many. *)
+let exports path ~defined =
+  let namespace = Filename.concat path "NAMESPACE" in
+  if not (Sys.file_exists namespace) then List.sort_uniq String.compare defined, []
+  else
+    let text = In_channel.with_open_text namespace In_channel.input_all |> strip_comments in
+    let positional args = List.filter (fun a -> not (String.contains a '=')) args in
+    let named = calls "export" text @ calls "exportMethods" text
+                |> List.concat_map (fun (_, args) -> positional args |> List.map string_value) in
+    let patterns = calls "exportPattern" text |> List.concat_map (fun (_, args) ->
+        positional args |> List.map string_value) in
+    let matching, unreadable =
+      List.fold_left (fun (matching, unreadable) p ->
+        match str_of_ere p with
+        | Some re ->
+          (* As [grepl]: a match anywhere in the name. *)
+          let matches name =
+            match Str.search_forward re name 0 with _ -> true | exception Not_found -> false in
+          (List.filter matches defined @ matching, unreadable)
+        | None -> defined @ matching, p :: unreadable)
+        ([], []) patterns in
+    List.sort_uniq String.compare (named @ matching), List.rev unreadable
+
+(* The [field] of the package's DESCRIPTION, if it has one (on one line). *)
+let description_field path field =
+  let f = Filename.concat path "DESCRIPTION" in
+  if not (Sys.file_exists f) then None
+  else In_channel.with_open_text f In_channel.input_lines
+       |> List.find_map (fun l ->
+         match String.index_opt l ':' with
+         | Some i when String.sub l 0 i = field ->
+           Some (String.trim (String.sub l (i+1) (String.length l - i - 1)))
+         | _ -> None)
+
 (* The packages an R file reaches with [pkg::name] or [pkg:::name]. *)
 let qualified_packages files =
   let re = Str.regexp "\\([A-Za-z][A-Za-z0-9._]*\\):::?" in

@@ -297,6 +297,31 @@
    (run %{exe:../bin/main.exe} --timeout 60 --prelude prelude/base.R
     --typedecl %{targets} packages/tricky))))
 
+; `--typedecl-dir` writes the same signatures in r-typeshed's layout, with
+; EXPORTS (from NAMESPACE: export, exportMethods, exportPattern) and METADATA.
+; Its three files are copied out of the directory, as dune targets.
+(rule
+ (deps
+  (glob_files %{project_root}/types/*.ty)
+  (source_tree packages/exports))
+ (targets exports.typedecl-dir.R exports.typedecl-dir.EXPORTS
+  exports.typedecl-dir.METADATA)
+ (action
+  (progn
+   (ignore-outputs
+    (run %{exe:../bin/main.exe} --typedecl-dir exports-typedecl-dir packages/exports))
+   (run cp exports-typedecl-dir/packages/exports/exports.R exports.typedecl-dir.R)
+   (run cp exports-typedecl-dir/packages/exports/EXPORTS exports.typedecl-dir.EXPORTS)
+   (run cp exports-typedecl-dir/packages/exports/METADATA exports.typedecl-dir.METADATA))))
+
+(rule
+ (alias runtest)
+ (action
+  (progn
+   (diff packages/exports.typedecl-dir/exports.R exports.typedecl-dir.R)
+   (diff packages/exports.typedecl-dir/EXPORTS exports.typedecl-dir.EXPORTS)
+   (diff packages/exports.typedecl-dir/METADATA exports.typedecl-dir.METADATA))))
+
 (rule
  (alias runtest)
  (action

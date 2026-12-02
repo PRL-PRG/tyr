@@ -1,0 +1,3 @@
+Package: exports
+Version: 1.2-3
+Title: NAMESPACE export directives, for --typedecl-dir's EXPORTS

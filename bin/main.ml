@@ -1,6 +1,6 @@
 let usage =
   "tyr [--deps] [--gradual] [--debug] [--timeout SECONDS] [--memory-limit GB] [--prelude FILE] [--typeshed DIR]... [--typeshed-check]\n\
-  \      [--report FILE] [--typedecl FILE] [--fallback-c-signature] [--fallback-mode MODE]\n\
+  \      [--report FILE] [--typedecl FILE] [--typedecl-dir DIR] [--fallback-c-signature] [--fallback-mode MODE]\n\
   \      [--lambda-rec SECONDS] [--log-times] [--allow-charsxp]\n\
   \      [--call-graph FILE] [--filter NAMES [--with-callers]]\n\
   \      [--fuzz-runner CMD [--fuzz-harness DIR] [--fuzz-samples N] [--fuzz-seed N]\n\
@@ -22,6 +22,7 @@ let typeshed = ref []
 let typeshed_check = ref false
 let report = ref None
 let typedecl = ref None
+let typedecl_dir = ref None
 let fallback = ref false
 let fallback_mode = ref None
 let log_times = ref false
@@ -88,6 +89,9 @@ let speclist =
      "FILE  Write a machine-readable account of the run (one JSON record per line)") ;
     ("--typedecl", Arg.String (fun f -> typedecl := Some f),
      "FILE  Write the inferred types of the package's functions as #| signatures, for contractr") ;
+    ("--typedecl-dir", Arg.String (fun d -> typedecl_dir := Some d),
+     "DIR  Write the same signatures as DIR/packages/<pkg>/{<pkg>.R, EXPORTS, METADATA}, \
+      r-typeshed's layout, for --typeshed") ;
     ("--fallback-c-signature", Arg.Set fallback,
      "Bind a native function that fails to type at its declared C signature") ;
     ("--fallback-mode", Arg.Symbol ([ "all" ; "except-all-sexp" ; "none" ], fun m -> fallback_mode := Some m),
@@ -205,6 +209,6 @@ let () =
           | dirs -> List.rev dirs) ;
         typeshed_check = !typeshed_check ; include_dirs = !include_dirs ;
         timeout = !timeout ; gradual = !gradual ; deps_only = !deps_only ;
-        report = !report ; typedecl = !typedecl ; fuzz ; fallback_mode ; llm ;
+        report = !report ; typedecl = !typedecl ; typedecl_dir = !typedecl_dir ; fuzz ; fallback_mode ; llm ;
         filter = (if !filter = [] then None else Some !filter) ;
         with_callers = !with_callers ; allow_charsxp = !allow_charsxp } root
