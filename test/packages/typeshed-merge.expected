@@ -1,0 +1,36 @@
+
+===== Native code =====
+
+
+===== R code =====
+
+
+===== prelude packages/typeshed-merge/hand/packages/foo/foo.R =====
+
+===== prelude packages/typeshed-merge/cache/packages/foo/foo.R =====
+tyr: typeshed: foo::b from packages/typeshed-merge/hand is not equivalent to the one from packages/typeshed-merge/cache (the overridden one is a subtype)
+  kept: (x: int) -> int
+  overridden: (x: any) -> int
+
+tyr: typeshed: foo::d from packages/typeshed-merge/hand is not equivalent to the one from packages/typeshed-merge/cache (unrelated)
+  kept: (x: dbl) -> dbl
+  overridden: ((x: int) -> int) & ((x: lgl) -> lgl)
+
+tyr: typeshed: foo::f from packages/typeshed-merge/hand is not equivalent to the one from packages/typeshed-merge/cache (the overridden one is a subtype)
+  kept: (x: dbl) -> dbl
+  overridden: ∀'a. (x: 'a) -> 'a
+
+
+===== packages/typeshed-merge/pkg/R/use.R =====
+use_a: ((x: dbl) -> dbl)<>
+
+use_b: ((x: int) -> int)<>
+
+use_c: ((x: lgl) -> lgl)<>
+
+use_d: ((x: dbl) -> dbl)<>
+
+use_e: ∀'a. ((x: 'a) -> 'a)<>
+
+use_f: ((x: dbl) -> dbl)<>
+

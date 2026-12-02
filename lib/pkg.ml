@@ -173,13 +173,18 @@ let typeshed_dir dir pkg =
   if Sys.file_exists packages && Sys.is_directory packages
   then Filename.concat packages pkg else Filename.concat dir pkg
 
-(* The names [pkg] exports, from its EXPORTS file in r-typeshed (the checkout
-   [dir]), one per line, if it has one. *)
-let typeshed_exports dir pkg =
-  let f = Filename.concat (typeshed_dir dir pkg) "EXPORTS" in
-  if not (Sys.file_exists f) then None
-  else Some (In_channel.with_open_text f In_channel.input_lines
-             |> List.map String.trim |> List.filter (( <> ) ""))
+(* The names [pkg] exports, from its EXPORTS files in the r-typeshed
+   directories [dirs] (one name per line): all the names they list, if one
+   of them has one. *)
+let typeshed_exports dirs pkg =
+  let read dir =
+    let f = Filename.concat (typeshed_dir dir pkg) "EXPORTS" in
+    if not (Sys.file_exists f) then None
+    else Some (In_channel.with_open_text f In_channel.input_lines
+               |> List.map String.trim |> List.filter (( <> ) "")) in
+  match List.filter_map read dirs with
+  | [] -> None
+  | lists -> Some (List.concat lists |> List.sort_uniq String.compare)
 
 type t = {
   name : string ;
@@ -194,18 +199,25 @@ type t = {
 let imported_packages pkg =
   pkg.imports |> List.map (function Import (p, _) | ImportFrom (p, _) -> p)
 
-(* The signature files of r-typeshed (the checkout [dir]) for the packages
-   [pkg] imports or reaches qualified, other than itself: (package, file,
-   version), for the packages that have one. *)
-let typeshed_files dir pkg =
+(* A signature file of a package in an r-typeshed directory. *)
+type typeshed_file = { ts_dir : string ; ts_file : string ; ts_version : string option }
+
+(* The signature files in the r-typeshed directories [dirs] of the packages
+   [pkg] imports or reaches qualified, other than itself: for each package
+   that has one, its files in the order of [dirs] (cf. [Typeshed]). *)
+let typeshed_files dirs pkg =
   let self = pkg.name in
   imported_packages pkg @ qualified_packages pkg.r_files
   |> List.sort_uniq String.compare
   |> List.filter (fun p -> p <> self)
   |> List.filter_map (fun p ->
-    let d = typeshed_dir dir p in
-    let f = Filename.concat d (p ^ ".R") in
-    if Sys.file_exists f then Some (p, f, typeshed_version d) else None)
+    let files = dirs |> List.filter_map (fun dir ->
+      let d = typeshed_dir dir p in
+      let f = Filename.concat d (p ^ ".R") in
+      if Sys.file_exists f
+      then Some { ts_dir = dir ; ts_file = f ; ts_version = typeshed_version d }
+      else None) in
+    if files = [] then None else Some (p, files))
 
 (* The native symbol an R-visible name refers to, called through [conv]: the
    name without the [.fixes] prefix, mapped by the registration tables, whose

@@ -17,9 +17,14 @@ type options = {
   (* R files holding the signatures of the functions the package builds upon
      (base R, and the packages it imports). Processed before the package. *)
   prelude : string list ;
-  (* A checkout of r-typeshed: the signatures of the packages the package
-     imports (or reaches qualified) are loaded after [prelude]. *)
-  typeshed : string option ;
+  (* Directories in r-typeshed's layout: the signatures of the packages the
+     package imports (or reaches qualified) are loaded after [prelude],
+     merged per function, the first directory first (see {!Typeshed}). *)
+  typeshed : string list ;
+  (* Compare the signatures a later [typeshed] directory has for a function
+     with the ones of the earlier directory that declares it, and warn if
+     they are not equivalent. Costly. *)
+  typeshed_check : bool ;
   (* Extra directories to search for C headers. *)
   include_dirs : string list ;
   (* Wall-clock limit on type-checking a single function. Applies to both
@@ -64,7 +69,7 @@ let default_native_options : R_c_typing.Runner.cmd_options = {
 }
 
 let default_options =
-  { native = default_native_options ; prelude = [] ; typeshed = None ; include_dirs = [] ;
+  { native = default_native_options ; prelude = [] ; typeshed = [] ; typeshed_check = false ; include_dirs = [] ;
     timeout = None ; gradual = false ; deps_only = false ; report = None ; fuzz = None ;
     typedecl = None ;
     fallback_mode = R_c_typing.Runner.All ; llm = None ; filter = None ; with_callers = false ;
@@ -1233,9 +1238,10 @@ let run opts root =
   let started = Unix.gettimeofday () in
   let body () =
     let pkg = Pkg.scan root in
-    let typeshed = match opts.typeshed with
-      | None -> [] | Some dir -> Pkg.typeshed_files dir pkg in
-    let prelude = opts.prelude @ List.map (fun (_, f, _) -> f) typeshed in
+    let typeshed = Pkg.typeshed_files opts.typeshed pkg in
+    let prelude =
+      opts.prelude @ List.concat_map (fun (_, files) ->
+          List.map (fun (f : Pkg.typeshed_file) -> f.ts_file) files) typeshed in
     (* Provenance comes from the image (see the Dockerfile): absent locally. *)
     let prov k = opt_s (Sys.getenv_opt k) in
     emit rep "run"
@@ -1245,8 +1251,16 @@ let run opts root =
         ("timeout", (match opts.timeout with Some t -> R.F t | None -> R.N)) ;
         ("memory_limit_gb", (match !Timeout.memory_limit with Some l -> R.F l | None -> R.N)) ;
         ("prelude", R.L prelude) ;
-        ("typeshed", R.L (typeshed |> List.map (fun (p, _, v) ->
-             match v with Some v -> p ^ " " ^ v | None -> p))) ;
+        (* One entry per file: [pkg version], followed by the directory
+           when it is not the first one. *)
+        ("typeshed", R.L (typeshed |> List.concat_map (fun (p, files) ->
+             files |> List.map (fun (f : Pkg.typeshed_file) ->
+               (match f.ts_version with Some v -> p ^ " " ^ v | None -> p)
+               ^ (match opts.typeshed with
+                  | d :: _ when d = f.ts_dir -> ""
+                  | _ -> " (" ^ f.ts_dir ^ ")"))))) ;
+        ("typeshed_dirs", R.L opts.typeshed) ;
+        ("typeshed_check", R.B opts.typeshed_check) ;
         ("imports", R.L (Pkg.imported_packages pkg)) ;
         ("fallback_c_signature", R.B opts.native.fallback_c_signature) ;
         ("fallback_mode", R.S (if not opts.native.fallback_c_signature then "none"
@@ -1296,6 +1310,41 @@ let run opts root =
          native code can: so before the native phase, and before the [.ty]
          files are loaded. *)
       let prelude_files = List.filter_map (parse_r rep "prelude") prelude in
+      (* A package in several [typeshed] directories: its later files lose
+         the signatures of the functions an earlier one declares (cf.
+         [Typeshed]). [merged]: for each later file, its package, its
+         directory, its extras as they are, and the names it lost, with the
+         directory that declares each of them. *)
+      let merged =
+        typeshed |> List.concat_map (fun (p, files) ->
+          let parsed (ts : Pkg.typeshed_file) =
+            List.find_opt (fun f -> f.path = ts.ts_file) prelude_files
+            |> Option.map (fun f -> ts, f) in
+          match List.filter_map parsed files with
+          | [] | [ _ ] -> []
+          | (first, f0) :: later ->
+            let declared = Typeshed.Keys.elements (Typeshed.declared f0.extras)
+                           |> List.map (fun k -> k, first.ts_dir) in
+            let _, acc = List.fold_left (fun (declared, acc) ((ts : Pkg.typeshed_file), f) ->
+                let keys = Typeshed.Keys.of_list (List.map fst declared) in
+                let kept, dropped = Typeshed.without keys f.extras in
+                let dropped = Typeshed.Keys.elements dropped
+                              |> List.map (fun k -> k, List.assoc k declared) in
+                let declared =
+                  declared @ (Typeshed.Keys.elements (Typeshed.declared kept)
+                              |> List.map (fun k -> k, ts.ts_dir)) in
+                declared, (f.path, (p, ts.ts_dir, f.extras, kept, dropped)) :: acc)
+                (declared, []) later in
+            List.rev acc) in
+      merged |> List.iter (fun (path, (p, dir, _, _, dropped)) ->
+        emit rep "typeshed_merge"
+          [ ("package", R.S p) ; ("file", R.S path) ; ("dir", R.S dir) ;
+            ("n_overridden", R.I (List.length dropped)) ;
+            ("overridden", R.L (List.map (fun ((_, name), _) -> name) dropped)) ]) ;
+      let prelude_files = prelude_files |> List.map (fun f ->
+          match List.assoc_opt f.path merged with
+          | Some (_, _, _, kept, _) -> { f with extras = kept }
+          | None -> f) in
       let ctx =
         List.fold_left (fun ctx f -> Driver.declare_overloads ctx (f.prog, f.extras))
           Driver.initial_ctx (prelude_files @ files) in
@@ -1362,12 +1411,69 @@ let run opts root =
       (* Everything below prints types, which needs the printing environment the
          native phase produced (it holds the [.ty] aliases). *)
       Mlsem.Types.PEnv.sequential_handler penv (fun () ->
+        (* [--typeshed-check]: for each package whose later files lost
+           signatures, the context of its later files alone, with all their
+           signatures, built where its first file is processed. *)
+        let check_ctxs = ref [] in
+        let check_before ctx path =
+          if opts.typeshed_check then
+            typeshed |> List.iter (fun (p, (files : Pkg.typeshed_file list)) ->
+              let later = merged |> List.filter (fun (_, (p', _, _, _, dropped)) ->
+                  p' = p && dropped <> []) in
+              match files with
+              | first :: _ when first.ts_file = path && later <> [] ->
+                let ctx = List.fold_left (fun ctx (path', (_, _, extras, _, _)) ->
+                    match List.find_opt (fun f -> f.path = path') prelude_files with
+                    | None -> ctx
+                    | Some f -> try Driver.process ctx (f.prog, extras) with _ -> ctx)
+                    ctx later in
+                check_ctxs := (later, ctx) :: !check_ctxs
+              | _ -> ()) in
+        let t_check = ref 0. in
         let ctx =
           List.fold_left (fun ctx f ->
+            let t0 = Unix.gettimeofday () in
+            check_before ctx f.path ;
+            t_check := !t_check +. (Unix.gettimeofday () -. t0) ;
             Format.printf "@.@{<bold>===== prelude %s =====@}@." f.path ;
             process_r_file ?timeout:opts.timeout rep ~role:"prelude" ~defined ~native_syms ctx f)
             ctx prelude_files
         in
+        if opts.typeshed_check then begin
+          let t0 = Unix.gettimeofday () in
+          let scheme ctx (ns, name) =
+            match MetaEnv.ns_find ns name ctx.Driver.tenv with
+            | Some v -> (try Some (MetaEnv.get v ctx.Driver.tenv) with _ -> None)
+            | None -> None in
+          let pp s = Report.one_line TyScheme.pp_short s in
+          !check_ctxs |> List.rev |> List.iter (fun (later, cctx) ->
+            later |> List.iter (fun (_, (p, dir, _, _, dropped)) ->
+              dropped |> List.iter (fun (((ns, name) as k), kept_dir) ->
+                let relation, kept, other =
+                  match scheme ctx k, scheme cctx k with
+                  | Some s1, Some s2 ->
+                    (match Typeshed.compare s1 s2 with
+                     | Typeshed.Equivalent -> None, pp s1, pp s2
+                     | First_leq -> Some "the kept one is a subtype", pp s1, pp s2
+                     | Second_leq -> Some "the overridden one is a subtype", pp s1, pp s2
+                     | Unrelated -> Some "unrelated", pp s1, pp s2
+                     | exception e -> Some ("not compared: " ^ Printexc.to_string e), pp s1, pp s2)
+                  | None, _ -> Some "not compared: no kept signature", "", ""
+                  | _, None -> Some "not compared: no overridden signature", "", "" in
+                bump rep "n_typeshed_checked" ;
+                relation |> Option.iter (fun relation ->
+                  Format.printf "tyr: typeshed: %s::%s from %s is not equivalent to the one \
+                                 from %s (%s)@.  kept: %s@.  overridden: %s@.@."
+                    ns name kept_dir dir relation kept other ;
+                  emit rep "typeshed_mismatch"
+                    [ ("package", R.S p) ; ("name", R.S name) ;
+                      ("kept_dir", R.S kept_dir) ; ("overridden_dir", R.S dir) ;
+                      ("relation", R.S relation) ;
+                      ("kept", R.S kept) ; ("overridden", R.S other) ])))) ;
+          emit rep "phase"
+            [ ("name", R.S "typeshed_check") ;
+              ("elapsed_sec", R.F (!t_check +. Unix.gettimeofday () -. t0)) ]
+        end ;
         (* The package's imports, once the signatures of the packages it
            imports are declared (in the preludes), and before its own code:
            [MetaEnv.ns_import] takes a snapshot of each namespace. *)
@@ -1375,7 +1481,7 @@ let run opts root =
            its names without a signature are then unbound [pkg::name]s
            rather than looked up in base. Otherwise, only its names with a
            signature are known. *)
-        let exports p = Option.bind opts.typeshed (fun dir -> Pkg.typeshed_exports dir p) in
+        let exports p = Pkg.typeshed_exports opts.typeshed p in
         let tenv = List.fold_left (fun tenv -> function
             | Pkg.Import (p, except) ->
               (match exports p with

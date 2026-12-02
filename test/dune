@@ -79,6 +79,29 @@
  (action
   (diff packages/smallpkg-callers.expected smallpkg-callers.output)))
 
+; ===== Several --typeshed directories =====
+; foo's signatures come from a hand-written directory and a cache of inferred
+; ones (cf. lib/typeshed.ml): merged per function, the hand-written ones
+; first. c is only in the cache; d is not intersected with the cache's two
+; lines. --typeshed-check warns for b, d and f, not for a nor e (the same
+; signature up to the names of its variables).
+(rule
+ (deps
+  (glob_files %{project_root}/types/*.ty)
+  (source_tree packages/typeshed-merge))
+ (action
+  (with-stdout-to
+   typeshed-merge.output
+   (run %{exe:../bin/main.exe}
+    --typeshed packages/typeshed-merge/hand --typeshed packages/typeshed-merge/cache
+    --typeshed-check packages/typeshed-merge/pkg))))
+
+(rule
+ (alias runtest)
+ (deps packages/typeshed-merge.expected typeshed-merge.output)
+ (action
+  (diff packages/typeshed-merge.expected typeshed-merge.output)))
+
 ; ===== R packages =====
 ; Real CRAN packages (and one synthetic package of minimal reproductions),
 ; type-checked against the base R signatures of `prelude/base.R`. See

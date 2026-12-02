@@ -1,5 +1,5 @@
 let usage =
-  "tyr [--deps] [--gradual] [--debug] [--timeout SECONDS] [--memory-limit GB] [--prelude FILE] [--typeshed DIR]\n\
+  "tyr [--deps] [--gradual] [--debug] [--timeout SECONDS] [--memory-limit GB] [--prelude FILE] [--typeshed DIR]... [--typeshed-check]\n\
   \      [--report FILE] [--typedecl FILE] [--fallback-c-signature] [--fallback-mode MODE]\n\
   \      [--lambda-rec SECONDS] [--log-times] [--allow-charsxp]\n\
   \      [--call-graph FILE] [--filter NAMES [--with-callers]]\n\
@@ -16,7 +16,10 @@ let debug = ref false
 let timeout = ref None
 let include_dirs = ref []
 let prelude = ref []
-let typeshed = ref (Sys.getenv_opt "TYR_TYPESHED")
+(* The [--typeshed] directories, in reverse order. Without any, those of
+   TYR_TYPESHED (separated by colons). *)
+let typeshed = ref []
+let typeshed_check = ref false
 let report = ref None
 let typedecl = ref None
 let fallback = ref false
@@ -72,8 +75,13 @@ let speclist =
       (reported as a timeout)") ;
     ("-I", Arg.String (fun d -> include_dirs := !include_dirs @ [d]),
      "DIR  Additional directory to search for C headers") ;
-    ("--typeshed", Arg.String (fun d -> typeshed := Some d),
-     "DIR  A checkout of r-typeshed: load the signatures of the imported packages") ;
+    ("--typeshed", Arg.String (fun d -> typeshed := d :: !typeshed),
+     "DIR  A directory in r-typeshed's layout: load the signatures of the imported \
+      packages (repeatable: a package in several directories gets, for each function, \
+      the signatures of the first one that declares it)") ;
+    ("--typeshed-check", Arg.Set typeshed_check,
+     " Warn when a later --typeshed directory has signatures for a function that are \
+      not equivalent to those of the earlier one (costly)") ;
     ("--prelude", Arg.String (fun f -> prelude := !prelude @ [f]),
      "FILE  R file of signatures to load before the package (repeatable)") ;
     ("--report", Arg.String (fun f -> report := Some f),
@@ -189,7 +197,13 @@ let () =
             transcript = Option.map open_out !llm_transcript })
       with Failure m | Sys_error m -> Printf.eprintf "tyr: --llm: %s\n" m ; exit 2 in
     Tyr.Pipeline.run
-      { native ; prelude = !prelude ; typeshed = !typeshed ; include_dirs = !include_dirs ;
+      { native ; prelude = !prelude ;
+        typeshed = (match !typeshed with
+          | [] -> (match Sys.getenv_opt "TYR_TYPESHED" with
+              | Some s -> String.split_on_char ':' s |> List.filter (( <> ) "")
+              | None -> [])
+          | dirs -> List.rev dirs) ;
+        typeshed_check = !typeshed_check ; include_dirs = !include_dirs ;
         timeout = !timeout ; gradual = !gradual ; deps_only = !deps_only ;
         report = !report ; typedecl = !typedecl ; fuzz ; fallback_mode ; llm ;
         filter = (if !filter = [] then None else Some !filter) ;

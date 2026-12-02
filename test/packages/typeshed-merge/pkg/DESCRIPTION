@@ -1,0 +1,4 @@
+Package: usefoo
+Version: 0.1.0
+Title: Uses foo, whose signatures come from two typeshed directories
+Imports: foo
