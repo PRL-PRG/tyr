@@ -62,13 +62,13 @@
 #| tricky::shout_all : (xs: vec) -> CHR<>
 #| tricky::shout_all : (xs: { vec1 }) -> CHR<>
 #| tricky::area : (shape: ~<@area, ...>) -> any
-#| tricky::area.square : (shape: <@"$", ...>) -> empty
-#| tricky::area.square : (shape: env<~@"$", ...>) -> any
-#| tricky::area.square : (shape: { side: (dbl & v('a))<~@"*", `a> | null, any }<~@"$", ...>) -> (INT | (DBL | INT) & v('a))<`a>
-#| tricky::area.square : (shape: { side: <@"*", ...>, any }<~@"$", ...>) -> (DBL | INT)<difftime> | LGL<>
-#| tricky::area.square : (shape: { side: DBL1<~@"*", `a>, any }<~@"$", ...>) -> DBL1<`a>
-#| tricky::area.square : (shape: { side: dbl1<~@"*", `a>, any }<~@"$", ...>) -> dbl1<`a>
-#| tricky::area.circle : (shape: <@"$", ...>) -> empty
-#| tricky::area.circle : (shape: env<~@"$", ...>) -> any
-#| tricky::area.circle : (shape: { r: dbl1<~@"*", . | `a>, any }<~@"$", ...>) -> DBL1<~@"*", . | `a>
-#| tricky::area.circle : (shape: { r: dbl<~@"*", . | `a> | null, any }<~@"$", ...>) -> (DBL | INT)<~@"*", . | `a>
+#| tricky::area.square : (shape: <square, @"$", ...>) -> empty
+#| tricky::area.square : (shape: env<square, ~@"$", ...>) -> any
+#| tricky::area.square : (shape: { side: (dbl & v('a))<~@"*", `a> | null, any }<square, ~@"$", ...>) -> (INT | (DBL | INT) & v('a))<`a>
+#| tricky::area.square : (shape: { side: <@"*", ...>, any }<square, ~@"$", ...>) -> (DBL | INT)<difftime> | LGL<>
+#| tricky::area.square : (shape: { side: DBL1<~@"*", `a>, any }<square, ~@"$", ...>) -> DBL1<`a>
+#| tricky::area.square : (shape: { side: dbl1<~@"*", `a>, any }<square, ~@"$", ...>) -> dbl1<`a>
+#| tricky::area.circle : (shape: <circle, @"$", ...>) -> empty
+#| tricky::area.circle : (shape: env<circle, ~@"$", ...>) -> any
+#| tricky::area.circle : (shape: { r: dbl1<~@"*", . | `a>, any }<circle, ~@"$", ...>) -> DBL1<~@"*", . | `a>
+#| tricky::area.circle : (shape: { r: dbl<~@"*", . | `a> | null, any }<circle, ~@"$", ...>) -> (DBL | INT)<~@"*", . | `a>

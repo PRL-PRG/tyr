@@ -34,8 +34,8 @@ report: ((x: <@sum, ...>) -> empty)<>
 ===== packages/mixpkg/R/generics.R =====
 describe: ((x: ~<@describe, ...>, ...: any) -> any)<>
 
-describe.measure: (((x: dbl with { unit: any, any }, ...: any) -> CHR<>) &
- ((x: dbl with { unit: vec1, any }, ...: any) -> CHR1<>))<>
+describe.measure: (((x: dbl<measure, ...> with { unit: any, any }, ...: any) -> CHR<>) &
+ ((x: dbl<measure, ...> with { unit: vec1, any }, ...: any) -> CHR1<>))<>
 
 describe.default: (((x: <@round, ...>, ...: any) -> empty) & ((x: dbl<~@round, ...> |
  <@round, ...>, ...: any) -> CHR1<>))<>
