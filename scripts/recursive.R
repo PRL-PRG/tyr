@@ -14,6 +14,7 @@
 #                       [--jobs N] [--mem-per-job GB] [--package-timeout SECONDS]
 #                       [--source PKG=REF]... [--lib DIR]... [--refresh]
 #                       [--] [tyr options] <package-dir>
+#   Rscript recursive.R --deps-only [same options] <package-dir>...
 #
 #   --tyr EXE                tyr's binary (default: $TYR, or tyr on the PATH).
 #   --typeshed DIR           hand-written signatures (r-typeshed), before the
@@ -29,6 +30,12 @@
 #   --lib DIR                a library where the installed packages are
 #                            looked up (repeatable; before .libPaths()).
 #   --refresh                type the dependencies again even if cached.
+#   --deps-only              type the dependencies, not the packages: then
+#                            several packages may be given, and their
+#                            dependencies are typed together, each once (the
+#                            r-typing dashboard does this before its runs).
+#                            A given package that another one depends on is
+#                            typed as a dependency, from its directory.
 #
 # The tyr options go to the run of the package. The runs of the dependencies
 # only get those that do not write anything nor change what is checked:
@@ -45,15 +52,17 @@
 # downloaded or typed is reported, and the packages that depend on it are
 # typed all the same (its names are then unknown to them).
 #
+# The packages are the last arguments, the directories with a DESCRIPTION.
+#
 # At the end, a summary of the dependencies goes to the standard error. The
-# exit code is tyr's on the package.
+# exit code is tyr's on the package (0 with --deps-only).
 
 # ===== Options =====
 
 args <- commandArgs(trailingOnly = TRUE)
 opt <- list(tyr = Sys.getenv("TYR", "tyr"), typeshed = character(), cache = NULL,
             jobs = NA_integer_, mem_per_job = 4, package_timeout = NA_real_,
-            source = character(), lib = character(), refresh = FALSE)
+            source = character(), lib = character(), refresh = FALSE, deps_only = FALSE)
 env_ts <- Sys.getenv("TYR_TYPESHED", "")
 forwarded <- character()
 pkg_dir <- NULL
@@ -79,15 +88,21 @@ while (i <= length(args)) {
     },
     "--lib" = opt$lib <- c(opt$lib, value()),
     "--refresh" = { opt$refresh <- TRUE; step <- 1 },
+    "--deps-only" = { opt$deps_only <- TRUE; step <- 1 },
     "--" = { forwarded <- c(forwarded, args[-seq_len(i)]); i <- length(args); step <- 1 },
     { forwarded <- c(forwarded, a); step <- 1 })
   i <- i + step
 }
-# The package is the last argument that is not an option's value: tyr's
-# usage puts it last.
-if (!length(forwarded)) stop("no package directory given", call. = FALSE)
-pkg_dir <- normalizePath(forwarded[length(forwarded)], mustWork = TRUE)
-forwarded <- forwarded[-length(forwarded)]
+# The packages: the last arguments that are directories with a DESCRIPTION
+# (tyr's usage puts the package last).
+is_pkg <- function(a) file.exists(file.path(a, "DESCRIPTION"))
+n_pkgs <- 0
+while (n_pkgs < length(forwarded) && is_pkg(forwarded[length(forwarded) - n_pkgs])) n_pkgs <- n_pkgs + 1
+if (!n_pkgs) stop("no package directory given", call. = FALSE)
+if (n_pkgs > 1 && !opt$deps_only) stop("several packages need --deps-only", call. = FALSE)
+pkg_dirs <- normalizePath(forwarded[(length(forwarded) - n_pkgs + 1):length(forwarded)])
+forwarded <- forwarded[seq_len(length(forwarded) - n_pkgs)]
+pkg_dir <- pkg_dirs[1]
 if (!length(opt$typeshed) && nzchar(env_ts))
   opt$typeshed <- strsplit(env_ts, ":", fixed = TRUE)[[1]]
 opt$typeshed <- normalizePath(opt$typeshed[nzchar(opt$typeshed)], mustWork = TRUE)
@@ -140,6 +155,13 @@ cran <- function() {
 
 # What is known of a package: its version, its dependencies, where to get it.
 describe <- function(p) {
+  if (p %in% names(given)) {
+    # One of the packages given (--deps-only): from its directory.
+    dd <- read.dcf(file.path(given[[p]], "DESCRIPTION"))[1, ]
+    g <- function(k) if (k %in% names(dd)) dd[[k]] else NA_character_
+    return(list(version = g("Version"), deps = c(dep_names(g("Depends")), dep_names(g("Imports"))),
+                ref = paste0("local::", given[[p]]), installed = FALSE))
+  }
   d <- suppressWarnings(packageDescription(p, lib.loc = lib))
   if (is.list(d) || inherits(d, "packageDescription")) {
     f <- function(k) { v <- d[[k]]; if (is.null(v)) NA_character_ else v }
@@ -168,15 +190,16 @@ describe <- function(p) {
   }
 }
 
-target <- read.dcf(file.path(pkg_dir, "DESCRIPTION"))[1, ]
-target_name <- target[["Package"]]
-tdeps <- function(k) if (k %in% names(target)) target[[k]] else NA
+# The packages given, by name.
+given <- list()
+for (d in pkg_dirs) given[[read.dcf(file.path(d, "DESCRIPTION"))[1, "Package"]]] <- d
+target_name <- names(given)[1]
 pkgs <- list()      # name -> describe(), for every dependency
 unknown <- character()
-queue <- setdiff(c(dep_names(tdeps("Depends")), dep_names(tdeps("Imports"))), base_pkgs)
+queue <- setdiff(unlist(lapply(names(given), function(p) describe(p)$deps)), base_pkgs)
 while (length(queue)) {
   p <- queue[1]; queue <- queue[-1]
-  if (p %in% c(names(pkgs), unknown, target_name)) next
+  if (p %in% c(names(pkgs), unknown)) next
   d <- describe(p)
   if (is.null(d)) { unknown <- c(unknown, p); say(p, ": not installed, and not on CRAN"); next }
   d$deps <- setdiff(d$deps, base_pkgs)
@@ -318,8 +341,11 @@ while (any(status == "pending") || length(running)) {
 
 # ===== The package =====
 
-say("typing ", target_name)
-code <- system2(opt$tyr, c(forwarded, typeshed_args(), pkg_dir))
+code <- 0
+if (!opt$deps_only) {
+  say("typing ", target_name)
+  code <- system2(opt$tyr, c(forwarded, typeshed_args(), pkg_dir))
+}
 
 # ===== Summary =====
 
@@ -331,7 +357,7 @@ line <- function(p) {
           if (!is.null(o$written) && !is.na(o$written)) sprintf("%d signatures, %d exports, %.0f s  ", o$written, o$exports, o$elapsed) else "",
           if (!is.null(o$detail) && nzchar(o$detail)) o$detail else "")
 }
-message("\nDependencies of ", target_name, " (cache: ", opt$cache, "):")
+message("\nDependencies of ", paste(names(given), collapse = ", "), " (cache: ", opt$cache, "):")
 for (p in sort(names(pkgs))) message(line(p))
 for (p in unknown) message(sprintf("  %-20s %-12s %s", p, "", "not found"))
 quit(status = code)
