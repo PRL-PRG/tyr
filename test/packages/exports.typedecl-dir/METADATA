@@ -2,4 +2,7 @@ Package: exports
 Version: 1.2-3
 Generated-By: tyr --typedecl-dir
 Tyr-SHA: unknown
+Rsem-SHA: unknown
+NativeSem-SHA: unknown
+Rstt-SHA: unknown
 Mode: strict

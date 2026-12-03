@@ -15,6 +15,6 @@ run() {
 # The paths of the cache (random) and of the packages: CACHE and PACKAGES.
 run 2> "$cache/first.err" | sed "s|$cache|CACHE|g; s|$dir|PACKAGES|g"
 echo "===== cache ====="
-(cd "$cache/packages" && find . -type f | sort | while read -r f; do echo "--- $f"; grep -v '^Tyr-SHA' "$f"; done)
+(cd "$cache/packages" && find . -type f | sort | while read -r f; do echo "--- $f"; grep -v -e '-SHA:' "$f"; done)
 echo "===== second run ====="
 run 2>&1 >/dev/null | grep "dependencies,"
