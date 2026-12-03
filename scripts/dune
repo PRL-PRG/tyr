@@ -1,0 +1,7 @@
+; The driver of `tyr --recursive` (see recursive.R), installed like the
+; fuzzing harness, for the image.
+
+(install
+ (section share)
+ (package tyr)
+ (files recursive.R))

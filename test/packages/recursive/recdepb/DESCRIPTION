@@ -1,0 +1,4 @@
+Package: recdepb
+Version: 0.2.0
+Title: Middle of the chain
+Imports: recdepa

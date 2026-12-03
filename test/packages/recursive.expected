@@ -1,0 +1,43 @@
+
+===== Native code =====
+
+
+===== R code =====
+
+
+===== prelude CACHE/packages/recdepa/recdepa.R =====
+
+===== prelude CACHE/packages/recdepb/recdepb.R =====
+
+===== PACKAGES/recmain/R/main.R =====
+m_use: ∀'a. ((x: 'a) -> 'a)<>
+
+m_pair: Untypeable: unbound variable
+Line 3, characters 22-37
+name: recdepa::a_pair
+
+===== cache =====
+--- ./recdepa/EXPORTS
+a_id
+a_pair
+--- ./recdepa/METADATA
+Package: recdepa
+Version: 0.1.0
+Generated-By: tyr --typedecl-dir
+Mode: strict
+--- ./recdepa/recdepa.R
+# tyr: inferred types of recdepa, for contractr::insert_tyr_contract
+#| recdepa::a_id : (x: 'a) -> 'a
+#| recdepa::a_internal : (x: 'a) -> 'a
+--- ./recdepb/EXPORTS
+b_use
+--- ./recdepb/METADATA
+Package: recdepb
+Version: 0.2.0
+Generated-By: tyr --typedecl-dir
+Mode: strict
+--- ./recdepb/recdepb.R
+# tyr: inferred types of recdepb, for contractr::insert_tyr_contract
+#| recdepb::b_use : (x: 'a) -> 'a
+===== second run =====
+tyr --recursive: 2 dependencies, 2 cached, 0 to type, 2 at a time

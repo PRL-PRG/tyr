@@ -8,7 +8,9 @@ let usage =
   \      [--llm PROVIDER:MODEL [--llm-context PARTS] [--llm-syntax short|full]\n\
   \       [--llm-max-turns N] [--llm-candidates N] [--llm-max-tokens N] [--llm-no-bind] [--llm-cache DIR]\n\
   \       [--llm-transcript FILE] [--llm-effort LEVEL] [--llm-thinking-display MODE]]\n\
-  \      [-I DIR] <package-directory>"
+  \      [-I DIR] <package-directory>\n\
+  \  tyr --recursive [--cache DIR] [--jobs N] [--mem-per-job GB] [--package-timeout SECONDS]\n\
+  \      [--source PKG=REF]... [--lib DIR]... [--refresh] [tyr options] <package-directory>"
 
 let deps_only = ref false
 let gradual = ref false
@@ -53,6 +55,19 @@ let llm_transcript = ref None
 let llm_effort = ref None
 let llm_thinking_display = ref None
 
+(* --recursive: tyr hands over to scripts/recursive.R, which types the
+   dependencies of the package, then the package, with tyr. Its options are
+   parsed here only to be accepted; the script reads them. *)
+let recursive = ref false
+let recursive_script =
+  match Sys.getenv_opt "TYR_RECURSIVE_SCRIPT" with
+  | Some f -> f
+  | None ->
+    Filename.concat (Filename.dirname (Filename.dirname Sys.executable_name))
+      (Filename.concat "scripts" "recursive.R")
+let script_only = [ "--cache" ; "--jobs" ; "--mem-per-job" ; "--package-timeout" ;
+                    "--source" ; "--lib" ; "--refresh" ]
+
 let speclist =
   [ ("--filter", Arg.String (fun s ->
         filter := !filter @ (String.split_on_char ',' s |> List.map String.trim
@@ -64,7 +79,20 @@ let speclist =
     ("--with-callers", Arg.Set with_callers,
      " With --filter, also type the callers of the functions named, \
       transitively, and their callees") ] @
-  [ ("--deps", Arg.Set deps_only,
+  [ ("--recursive", Arg.Set recursive,
+     " Type the dependencies of the package first (downloaded, in a cache of \
+      signatures given to --typeshed), then the package: see scripts/recursive.R") ;
+    ("--cache", Arg.String ignore, "DIR  With --recursive: the cache (default: ~/.cache/tyr/typeshed)") ;
+    ("--jobs", Arg.Int ignore, "N  With --recursive: tyr runs at a time") ;
+    ("--mem-per-job", Arg.Float ignore, "GB  With --recursive: the memory a run may need (default: 4)") ;
+    ("--package-timeout", Arg.Float ignore,
+     "SECONDS  With --recursive: kill the run of a dependency after that time") ;
+    ("--source", Arg.String ignore,
+     "PKG=REF  With --recursive: where to get PKG, a pak reference (repeatable)") ;
+    ("--lib", Arg.String ignore,
+     "DIR  With --recursive: a library of installed packages (repeatable)") ;
+    ("--refresh", Arg.Unit ignore, " With --recursive: type the cached dependencies again") ;
+    ("--deps", Arg.Set deps_only,
      "Only report the dependencies between R and native functions") ;
     ("--debug", Arg.Set debug, "Print intermediate information") ;
     ("--gradual", Arg.Set gradual,
@@ -152,6 +180,28 @@ let () =
      what the R side needs on top (in particular [void_ty]). *)
   Lang.Driver.setup () ;
   Arg.parse speclist (fun a -> root := Some a) usage ;
+  let argv = Array.to_list Sys.argv |> List.tl in
+  if not !recursive && List.exists (fun a -> List.mem a script_only) argv then begin
+    prerr_endline "tyr: --cache, --jobs, --mem-per-job, --package-timeout, --source, \
+                   --lib and --refresh need --recursive" ;
+    exit 2
+  end ;
+  (* The script wants the package last: it is taken out of the arguments, where
+     it was the last one that was not an option's value. *)
+  if !recursive then begin
+    match !root with
+    | None -> prerr_endline usage ; exit 1
+    | Some r ->
+      let rec drop_last = function
+        | [] -> []
+        | x :: rest -> if x = r && not (List.mem r rest) then rest else x :: drop_last rest in
+      let args = argv |> List.filter (( <> ) "--recursive") |> drop_last in
+      let cmd = [ "Rscript" ; recursive_script ; "--tyr" ; Sys.executable_name ] @ args @ [ r ] in
+      (try Unix.execvp "Rscript" (Array.of_list cmd)
+       with Unix.Unix_error (e, _, _) ->
+         Printf.eprintf "tyr: --recursive: cannot run Rscript: %s\n" (Unix.error_message e) ;
+         exit 2)
+  end ;
   match !root with
   | None -> prerr_endline usage ; exit 1
   | Some root when not (Sys.file_exists root && Sys.is_directory root) ->

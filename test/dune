@@ -102,6 +102,31 @@
  (action
   (diff packages/typeshed-merge.expected typeshed-merge.output)))
 
+; ===== --recursive =====
+; recmain imports recdepb, which imports recdepa: tyr --recursive types
+; recdepa, then recdepb with recdepa's signatures, then recmain with both
+; (scripts/recursive.R). Local packages, so nothing is downloaded. Needs R,
+; which the image the CI tests in does not have.
+(rule
+ (enabled_if %{bin-available:Rscript})
+ (deps
+  recursive.sh
+  %{project_root}/scripts/recursive.R
+  (glob_files %{project_root}/types/*.ty)
+  (source_tree packages/recursive))
+ (action
+  (with-stdout-to
+   recursive.output
+   (setenv TYR_RECURSIVE_SCRIPT %{dep:../scripts/recursive.R}
+    (run sh recursive.sh %{exe:../bin/main.exe} packages/recursive)))))
+
+(rule
+ (alias runtest)
+ (enabled_if %{bin-available:Rscript})
+ (deps packages/recursive.expected recursive.output)
+ (action
+  (diff packages/recursive.expected recursive.output)))
+
 ; ===== R packages =====
 ; Real CRAN packages (and one synthetic package of minimal reproductions),
 ; type-checked against the base R signatures of `prelude/base.R`. See

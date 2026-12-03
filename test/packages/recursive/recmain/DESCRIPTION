@@ -1,0 +1,5 @@
+Package: recmain
+Version: 1.0.0
+Title: Top of the chain
+Imports: recdepb (>= 0.1),
+    recdepa

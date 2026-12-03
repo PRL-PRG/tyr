@@ -129,6 +129,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # r-cran-jsonlite: r-typing's parse_output.R reads the JSONL report, and the
 # fuzzing harness writes JSON with it.
 # universal-ctags: r-typing's per-package pages locate definitions with it.
+# r-cran-pak: `tyr --recursive` downloads the sources of the dependencies
+# with it (scripts/recursive.R).
 # For fuzzing: r-base-dev and gfortran build the packages' native code;
 # r-cran-bspm makes install.packages take r2u's binaries, once enabled
 # (bspm::enable(); not in Rprofile.site, which every Rscript, the harness
@@ -136,7 +138,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libstdc++6 bc git parallel \
     gcc libc6-dev libcurl4-openssl-dev libssh-dev \
-    r-base-core r-base-dev gfortran r-cran-jsonlite r-cran-bspm \
+    r-base-core r-base-dev gfortran r-cran-jsonlite r-cran-bspm r-cran-pak \
     python3-dbus python3-gi python3-apt \
     universal-ctags bubblewrap \
     && rm -rf /var/lib/apt/lists/*
@@ -154,6 +156,10 @@ COPY --from=builder /home/opam/tyr/external/Rsem/sigs/base.R /home/opam/tyr/exte
 # the binary's bin/.
 COPY --from=builder /home/opam/tyr/fuzz/harness.R /home/opam/tyr/fuzz/describe.R \
      /checker/_build/default/fuzz/
+
+# The driver of --recursive, where tyr looks by default: scripts/ next to the
+# binary's bin/.
+COPY --from=builder /home/opam/tyr/scripts/recursive.R /checker/_build/default/scripts/
 
 COPY --from=builder /home/opam/r-parser/core/tree-sitter/lib/libtree-sitter.so* /usr/local/lib/
 RUN ldconfig
