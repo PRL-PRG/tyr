@@ -41,13 +41,17 @@ let renaming tys =
 let print ty = Report.one_line Pp.ty ty
 
 (* [name] as a [#|] declaration writes it: unchanged for an identifier, in
-   parentheses for an operator. The two regular expressions are copies of
-   [id] and [sym] in Rsem's [r-types/lexer.mll]. *)
+   parentheses for an operator or the method of an operator for a class
+   ([([.yearmon)], [($.zoo)]). The regular expressions are copies of [id] and
+   [sym] in Rsem's [r-types/lexer.mll], and of its rule for such methods. *)
 let ident = Str.regexp {|^[a-zA-Z_.][]a-zA-Z0-9_'?!+[$@<>.-]*$|}
 let operator = Str.regexp {|^\([][+$@<>:=*%/|&!^~-]+\|%[^%]*%\)$|}
+let operator_method =
+  Str.regexp {|^\([][+$@<>:=*%/|&!^~-]+\|%[^%]*%\)\.[a-zA-Z_.][]a-zA-Z0-9_'?!+[$@<>.-]*$|}
 let spell name =
   if Str.string_match ident name 0 then Some name
-  else if Str.string_match operator name 0 then Some ("(" ^ name ^ ")")
+  else if Str.string_match operator name 0 || Str.string_match operator_method name 0
+  then Some ("(" ^ name ^ ")")
   else None
 
 exception Skip of string

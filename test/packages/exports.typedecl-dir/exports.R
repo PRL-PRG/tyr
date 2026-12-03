@@ -9,3 +9,6 @@
 #| exports::one : (x: 'a) -> 'a
 # skipped two: not a function
 #| exports::three : (x: 'a) -> 'a
+#| exports::([.thing) : (x: 'a, i: any) -> 'a
+#| exports::($.thing) : (x: 'a, name: any) -> 'a
+#| exports::(%+%.thing) : (e1: 'a, e2: any) -> 'a

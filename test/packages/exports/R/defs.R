@@ -9,3 +9,6 @@ one <- function(x) x
 two <- 2
 three <- function(x) x
 print.thing <- function(x, ...) invisible(x)
+`[.thing` <- function(x, i) x
+`$.thing` <- function(x, name) x
+`%+%.thing` <- function(e1, e2) e1
