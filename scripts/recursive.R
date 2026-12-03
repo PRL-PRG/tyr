@@ -11,7 +11,8 @@
 #
 # Usage:
 #   Rscript recursive.R [--tyr EXE] [--typeshed DIR]... [--cache DIR]
-#                       [--jobs N] [--mem-per-job GB] [--package-timeout SECONDS]
+#                       [--jobs N] [--mem-per-job GB] [--mem-limit GB]
+#                       [--package-timeout SECONDS]
 #                       [--source PKG=REF]... [--lib DIR]... [--refresh]
 #                       [--] [tyr options] <package-dir>
 #   Rscript recursive.R --deps-only [same options] <package-dir>...
@@ -24,6 +25,10 @@
 #   --jobs N                 tyr runs at a time (default: the cores, as many as
 #                            fit in the memory at --mem-per-job each).
 #   --mem-per-job GB         the memory a tyr run may need (default: 4).
+#   --mem-limit GB           the address-space limit of a dependency's run
+#                            (default: the memory divided by --jobs, at least
+#                            --mem-per-job; 0 for none). A run over it fails
+#                            with the status "memory".
 #   --package-timeout S      kill the run of a dependency after S seconds.
 #   --source PKG=REF         where to get PKG: a pak reference (cran::PKG@1.0,
 #                            github::user/repo, bioc::PKG, local::/path...).
@@ -61,7 +66,7 @@
 
 args <- commandArgs(trailingOnly = TRUE)
 opt <- list(tyr = Sys.getenv("TYR", "tyr"), typeshed = character(), cache = NULL,
-            jobs = NA_integer_, mem_per_job = 4, package_timeout = NA_real_,
+            jobs = NA_integer_, mem_per_job = 4, mem_limit = NA_real_, package_timeout = NA_real_,
             source = character(), lib = character(), refresh = FALSE, deps_only = FALSE)
 env_ts <- Sys.getenv("TYR_TYPESHED", "")
 forwarded <- character()
@@ -80,6 +85,7 @@ while (i <= length(args)) {
     "--cache" = opt$cache <- value(),
     "--jobs" = opt$jobs <- as.integer(value()),
     "--mem-per-job" = opt$mem_per_job <- as.numeric(value()),
+    "--mem-limit" = opt$mem_limit <- as.numeric(value()),
     "--package-timeout" = opt$package_timeout <- as.numeric(value()),
     "--source" = {
       kv <- value(); eq <- regexpr("=", kv, fixed = TRUE)
@@ -243,6 +249,13 @@ typeshed_args <- function() c(rbind("--typeshed", c(opt$typeshed, opt$cache)))
 # One line of an error message.
 one_line <- function(e) gsub("\\s+", " ", trimws(paste(conditionMessage(e), collapse = " ")))
 
+# Whether the run whose standard error is [err] ran out of memory: OCaml's
+# message when an allocation fails (under --mem-limit).
+out_of_memory <- function(err) {
+  tail <- tryCatch(utils::tail(readLines(err, warn = FALSE), 20), error = function(e) character())
+  any(grepl("Fatal error: (allocation failure|out of memory)|Out_of_memory", tail))
+}
+
 # Runs in a child process: types [p] from its sources [src], and moves its
 # signatures into the cache if tyr succeeded. Returns the outcome. The
 # download is the parent's (cf. the scheduling): pak's runs share its cache of
@@ -256,17 +269,18 @@ work <- function(p, src) {
   log <- file.path(opt$cache, "logs", p)
   report <- paste0(log, ".jsonl")
   tyr_args <- c(dep_options, typeshed_args(), "--typedecl-dir", staging, "--report", report, src)
-  code <- if (is.na(opt$package_timeout))
-    system2(opt$tyr, tyr_args, stdout = paste0(log, ".out"), stderr = paste0(log, ".err"))
-  else
-    system2("timeout", c(opt$package_timeout, opt$tyr, tyr_args),
-            stdout = paste0(log, ".out"), stderr = paste0(log, ".err"))
+  cmd <- c(opt$tyr, tyr_args)
+  if (opt$mem_limit > 0)
+    cmd <- c("prlimit", sprintf("--as=%.0f", opt$mem_limit * 1024^3), "--", cmd)
+  if (!is.na(opt$package_timeout)) cmd <- c("timeout", opt$package_timeout, cmd)
+  code <- system2(cmd[1], cmd[-1], stdout = paste0(log, ".out"), stderr = paste0(log, ".err"))
   written <- file.path(staging, "packages", p)
   st <- if (code == 0 && dir.exists(written)) {
     dest <- file.path(opt$cache, "packages", p)
     unlink(dest, recursive = TRUE)
     if (file.rename(written, dest)) "typed" else "failed"
-  } else if (code == 124 && !is.na(opt$package_timeout)) "timeout" else "failed"
+  } else if (code == 124 && !is.na(opt$package_timeout)) "timeout"
+  else if (out_of_memory(paste0(log, ".err"))) "memory" else "failed"
   unlink(staging, recursive = TRUE)
   # The counts of tyr's typedecl_dir record.
   rec <- if (file.exists(report)) grep('"name":"typedecl_dir"', readLines(report, warn = FALSE), value = TRUE) else character()
@@ -281,21 +295,35 @@ work <- function(p, src) {
 
 # ===== Scheduling =====
 
+# The memory of the machine, in GB (NA if unknown).
+total_memory <- function() tryCatch({
+  l <- grep("^MemTotal:", readLines("/proc/meminfo"), value = TRUE)
+  as.numeric(gsub("[^0-9]", "", l)) / 1024^2
+}, error = function(e) NA)
+
 if (is.na(opt$jobs)) {
   cores <- parallel::detectCores()
-  mem <- tryCatch({
-    l <- grep("^MemTotal:", readLines("/proc/meminfo"), value = TRUE)
-    as.numeric(gsub("[^0-9]", "", l)) / 1024^2
-  }, error = function(e) NA)
+  mem <- total_memory()
   opt$jobs <- max(1L, min(cores, if (is.na(mem)) cores else floor(mem / opt$mem_per_job)))
+}
+# A share of the memory for each run, so that a runaway one fails alone rather
+# than make the system kill whichever process.
+if (is.na(opt$mem_limit)) {
+  mem <- total_memory()
+  opt$mem_limit <- if (is.na(mem)) 0 else max(opt$mem_per_job, floor(mem / opt$jobs))
+}
+if (opt$mem_limit > 0 && !nzchar(Sys.which("prlimit"))) {
+  say("prlimit not found: the runs of the dependencies have no memory limit")
+  opt$mem_limit <- 0
 }
 todo <- names(status)[status == "pending"]
 say(length(pkgs), " dependencies, ", sum(status == "cached"), " cached, ",
-    length(todo), " to type, ", opt$jobs, " at a time")
+    length(todo), " to type, ", opt$jobs, " at a time",
+    if (opt$mem_limit > 0) sprintf(", %g GB each at most", opt$mem_limit) else "")
 
 outcomes <- list()
 running <- list()   # pid (as a string) -> list(package, job)
-done <- function(p) status[[p]] %in% c("cached", "typed", "failed", "timeout", "download failed")
+done <- function(p) status[[p]] %in% c("cached", "typed", "failed", "timeout", "memory", "download failed")
 while (any(status == "pending") || length(running)) {
   # The ready ones: every dependency done (typed or not).
   ready <- Filter(function(p) status[[p]] == "pending" &&
