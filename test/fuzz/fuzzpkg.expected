@@ -12,14 +12,19 @@
 ===== fuzzpkg/R/fuzzpkg.R =====
 parse_int: ((x: CHR) -> CHR)<>
 
-count_chars: (((x: vec) -> INT<>) & ((x: vec1) -> INT1<>))<>
+count_chars: (((x: <@nchar, ...>) -> INT) & ((x: vec1<~@nchar, ...>) -> INT1<>) &
+ ((x: vec<~@nchar, ...>) -> INT<>))<>
 
 first_char: (((x: vec) -> CHR<>) & ((x: vec1) -> CHR1<>))<>
 
-checked: ∀`a. (((n: (DBL | INT)<~@"+", . | `a>) -> (DBL | INT)<~@"+", . | `a>) &
- ((n: DBL1<~@"+", . | `a> | INT1<~@"+", . | `a>) -> DBL1<~@"+", . | `a>) &
- ((n: DBL<@"+", ...> | INT<@"+", ...>) -> (DBL | INT)<difftime> | LGL<> |
- dbl<Date, ...> | <POSIXt, ...>) & ((n: ~(DBL | INT)) -> empty))<>
+checked: ∀`a. (((n: <@"+", @is.numeric, ...>) | (n: DBL<@"+", ~@is.numeric, ...> |
+ INT<@"+", ~@is.numeric, ...>) -> (DBL | INT)<difftime> | LGL<> |
+ dbl<Date, ...> | <POSIXt, ...>) & ((n: DBL1<~@"+", ~@is.numeric, . | `a> |
+ INT1<~@"+", ~@is.numeric, . | `a>) | (n: dbl1<@is.numeric, ~@"+", . | `a>)
+ -> DBL1<~@"+", . | `a>) & ((n: DBL<~@"+", ~@is.numeric, . | `a> |
+ INT<~@"+", ~@is.numeric, . | `a>) | (n: dbl<@is.numeric, ~@"+", . | `a>) ->
+ (DBL | INT)<~@"+", . | `a>) & ((n: ~((DBL | INT) | <@is.numeric, ...>)) ->
+ empty))<>
 
 first_of: ∀'a. ((x: 'a, y: any) -> 'a)<>
 
@@ -29,8 +34,8 @@ first_of: ∀'a. ((x: 'a, y: any) -> 'a)<>
 parse_int: unsound 8, rejected 3, accepted 5
   unsound: list(c(NA_character_, "NA", "", NA_character_, "é")) returned (INT & ~vec1)<> with {  }, expected CHR
   accepted: list(list(c(NA_character_, "NA", "", NA_character_, "é"))) x wrap, returned (INT1 \ ^INT1)<> with {  }
-count_chars: ok 8, rejected 3, accepted 2
-  accepted: list(list(c(FALSE, FALSE, NA, NA, TRUE))) x wrap, returned 29L<> with {  }
+count_chars: ok 5, rejected 4, accepted 4 (calls for 2 of the 3 arrows)
+  accepted: list(NULL) x kind:null, returned (INT & ~vec1)<> with {  }
 first_char: ok 8, rejected 3, accepted 1
   accepted: list("x" = list()) x kind:list, returned (CHR & ~vec1)<> with {  }
 checked: ok 14, rejected 8 (calls for 3 of the 4 arrows)
